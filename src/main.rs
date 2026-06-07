@@ -242,9 +242,18 @@ fn main() {
     }
 }
 
+const TIX_MD_TEMPLATE: &str = include_str!("../templates/tix.md");
+
 fn handle_init() -> anyhow::Result<()> {
     let result = ffi::init()?;
     println!("{result}");
+
+    let tix_md = std::path::Path::new("tix.md");
+    if !tix_md.exists() {
+        std::fs::write(tix_md, TIX_MD_TEMPLATE)?;
+        println!("Created tix.md");
+    }
+
     Ok(())
 }
 
