@@ -5,6 +5,7 @@ use crate::ffi::{Status, priority::Priority};
 
 mod editor;
 mod ffi;
+mod rm;
 
 #[derive(Parser)]
 #[command(name = "tix")]
@@ -30,6 +31,9 @@ enum Commands {
 
     /// Update ticket status
     Mv(MvArgs),
+
+    /// Remove one or more tickets
+    Rm(RmArgs),
 
     /// List tickets
     #[command(name = "ls")]
@@ -132,6 +136,13 @@ struct MvArgs {
 }
 
 #[derive(Args)]
+struct RmArgs {
+    /// Ticket ID(s) to remove
+    #[arg(required = true)]
+    ticket_ids: Vec<String>,
+}
+
+#[derive(Args)]
 struct ListArgs {
     /// Show detailed information
     #[arg(short, long)]
@@ -217,6 +228,7 @@ fn main() {
         Commands::Switch(args) => handle_switch(args),
         Commands::Add(args) => handle_add(args),
         Commands::Mv(args) => handle_mv(args),
+        Commands::Rm(args) => handle_rm(args),
         Commands::List(args) => handle_list(args),
         Commands::Show(args) => handle_show(&args.ticket_id),
         Commands::Amend(args) => handle_amend(args),
@@ -293,6 +305,14 @@ fn handle_mv(args: MvArgs) -> anyhow::Result<()> {
         "Ticket {} status updated to {:?}",
         args.ticket_id, args.status
     );
+    Ok(())
+}
+
+fn handle_rm(args: RmArgs) -> anyhow::Result<()> {
+    for ticket_id in &args.ticket_ids {
+        let title = rm::rm(ticket_id)?;
+        println!("Removed ticket {ticket_id}: {title}");
+    }
     Ok(())
 }
 
