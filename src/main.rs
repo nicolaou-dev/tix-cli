@@ -1,11 +1,18 @@
 use clap::{Args, Parser, Subcommand};
 use std::time::Instant;
 
-use crate::ffi::{Status, priority::Priority};
+use crate::{
+    add::add,
+    ffi::{Status, priority::Priority},
+};
 
+mod add;
 mod editor;
 mod ffi;
+mod git;
+mod restore;
 mod rm;
+mod ticket;
 
 #[derive(Parser)]
 #[command(name = "tix")]
@@ -118,12 +125,12 @@ struct AddArgs {
     body: Option<String>,
 
     /// Ticket priority
-    #[arg(short, long, default_value = "none")]
-    priority: Priority,
+    #[arg(short, long, default_value = "z")]
+    priority: ticket::Priority,
 
     /// Ticket status
-    #[arg(short, long)]
-    status: Option<Status>,
+    #[arg(short, long, default_value = "todo")]
+    status: ticket::Status,
 }
 
 #[derive(Args)]
@@ -217,7 +224,6 @@ struct PushArgs {
     force_with_lease: bool,
 }
 
-
 fn main() {
     let cli = Cli::parse();
 
@@ -294,7 +300,8 @@ fn handle_add(args: AddArgs) -> anyhow::Result<()> {
         editor::open_editor_for_ticket()?
     };
 
-    let result = ffi::add(&title, body.as_deref(), priority, status)?;
+    let body = body.unwrap_or_default();
+    let result = add(title, body, status, priority)?;
     println!("{result}");
     Ok(())
 }
@@ -407,13 +414,17 @@ fn handle_amend(args: AmendArgs) -> anyhow::Result<()> {
 
     if has_flags {
         // Use provided flags directly - if user provided it, pass it
-        ffi::amend(&args.ticket_id, args.title.as_deref(), args.body.as_deref(), args.priority)?;
+        ffi::amend(
+            &args.ticket_id,
+            args.title.as_deref(),
+            args.body.as_deref(),
+            args.priority,
+        )?;
     } else {
-        // No flags provided - open editor (returns only changed fields)
-        let current_ticket = ffi::show(&args.ticket_id)?;
-        let (title_opt, body_opt, priority_opt) = editor::open_editor_for_ticket_amend(&current_ticket)?;
-        
-        ffi::amend(&args.ticket_id, title_opt.as_deref(), body_opt.as_deref(), priority_opt)?;
+        // Interactive amend (open editor) is temporarily disabled during the
+        // Zig→Rust migration; restore when `amend`/`show` are ported (see the
+        // "Port `tix amend`" ticket). Flag-based amend below still works.
+        anyhow::bail!("Interactive amend is temporarily unavailable; pass -t/-b/-p flags");
     }
 
     println!("Ticket {} amended successfully", args.ticket_id);
@@ -434,7 +445,7 @@ fn handle_redo() -> anyhow::Result<()> {
 
 fn handle_log(args: LogArgs) -> anyhow::Result<()> {
     let result = ffi::log(args.oneline, args.limit, args.since.as_deref())?;
-    
+
     if let Ok(mut pager) = std::process::Command::new("less")
         .args(["-R", "-F"])
         .stdin(std::process::Stdio::piped())
@@ -448,13 +459,13 @@ fn handle_log(args: LogArgs) -> anyhow::Result<()> {
     } else {
         print!("{result}");
     }
-    
+
     Ok(())
 }
 
 fn handle_projects() -> anyhow::Result<()> {
     let projects = ffi::projects()?;
-    
+
     if projects.is_empty() {
         println!("No projects found.");
         return Ok(());
@@ -467,7 +478,7 @@ fn handle_projects() -> anyhow::Result<()> {
             println!("  {}", project);
         }
     }
-    
+
     Ok(())
 }
 
@@ -480,7 +491,7 @@ fn handle_remote(args: RemoteArgs) -> anyhow::Result<()> {
         None => {
             // List remotes
             let result = ffi::remote(args.verbose)?;
-            
+
             if result.is_empty() {
                 println!("No remotes configured.");
             } else {
@@ -488,7 +499,7 @@ fn handle_remote(args: RemoteArgs) -> anyhow::Result<()> {
             }
         }
     }
-    
+
     Ok(())
 }
 
