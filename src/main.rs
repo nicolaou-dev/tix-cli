@@ -5,6 +5,7 @@ use crate::{
     add::add,
     amend::amend,
     ffi::{Status, priority::Priority},
+    mv::mv,
 };
 
 mod add;
@@ -12,6 +13,7 @@ mod amend;
 mod editor;
 mod ffi;
 mod git;
+mod mv;
 mod restore;
 mod rm;
 mod ticket;
@@ -141,7 +143,7 @@ struct MvArgs {
     ticket_id: String,
 
     /// New status
-    status: Status,
+    status: ticket::Status,
 }
 
 #[derive(Args)]
@@ -309,11 +311,9 @@ fn handle_add(args: AddArgs) -> anyhow::Result<()> {
 }
 
 fn handle_mv(args: MvArgs) -> anyhow::Result<()> {
-    ffi::mv(&args.ticket_id, args.status)?;
-    println!(
-        "Ticket {} status updated to {:?}",
-        args.ticket_id, args.status
-    );
+    let status = args.status;
+    mv(&args.ticket_id, status.clone())?;
+    println!("Ticket {} status updated to {status:?}", args.ticket_id);
     Ok(())
 }
 

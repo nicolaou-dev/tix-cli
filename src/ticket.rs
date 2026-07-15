@@ -9,7 +9,7 @@ pub enum TicketError {
     Io(#[from] std::io::Error),
 }
 
-#[derive(Clone, clap::ValueEnum, strum::Display, strum::EnumString, strum::EnumIter)]
+#[derive(Clone, Debug, clap::ValueEnum, strum::Display, strum::EnumString, strum::EnumIter)]
 pub enum Status {
     #[strum(serialize = "s=b")]
     Backlog,

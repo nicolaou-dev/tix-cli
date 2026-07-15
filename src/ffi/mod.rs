@@ -19,9 +19,6 @@ pub use config::{config_get, config_set};
 pub mod project;
 pub use project::switch;
 
-pub mod mv;
-pub use mv::mv;
-
 pub mod list;
 pub use list::list;
 
