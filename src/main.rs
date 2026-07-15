@@ -3,10 +3,12 @@ use std::time::Instant;
 
 use crate::{
     add::add,
+    amend::amend,
     ffi::{Status, priority::Priority},
 };
 
 mod add;
+mod amend;
 mod editor;
 mod ffi;
 mod git;
@@ -92,7 +94,7 @@ struct AmendArgs {
 
     /// New ticket priority
     #[arg(short, long)]
-    priority: Option<Priority>,
+    priority: Option<ticket::Priority>,
 }
 
 #[derive(Args)]
@@ -409,25 +411,20 @@ fn handle_show(ticket_id: &str) -> anyhow::Result<()> {
 }
 
 fn handle_amend(args: AmendArgs) -> anyhow::Result<()> {
-    // Check if any flags are provided
-    let has_flags = args.title.is_some() || args.body.is_some() || args.priority.is_some();
-
-    if has_flags {
-        // Use provided flags directly - if user provided it, pass it
-        ffi::amend(
-            &args.ticket_id,
-            args.title.as_deref(),
-            args.body.as_deref(),
-            args.priority,
-        )?;
-    } else {
-        // Interactive amend (open editor) is temporarily disabled during the
-        // Zig→Rust migration; restore when `amend`/`show` are ported (see the
-        // "Port `tix amend`" ticket). Flag-based amend below still works.
+    // Interactive amend (open editor) is disabled pending its native port; see
+    // the "Port interactive `tix amend` editor (with status)" ticket. Until then
+    // amend requires at least one flag.
+    if args.title.is_none() && args.body.is_none() && args.priority.is_none() {
         anyhow::bail!("Interactive amend is temporarily unavailable; pass -t/-b/-p flags");
     }
 
-    println!("Ticket {} amended successfully", args.ticket_id);
+    let result = amend(
+        &args.ticket_id,
+        args.title.as_deref(),
+        args.body.as_deref(),
+        args.priority,
+    )?;
+    println!("{result}");
     Ok(())
 }
 
