@@ -16,6 +16,7 @@ mod config;
 mod editor;
 mod ffi;
 mod git;
+mod init;
 mod mv;
 mod restore;
 mod rm;
@@ -36,7 +37,7 @@ enum Commands {
     External(Vec<String>),
 
     /// Initialize a new tix workspace
-    Init,
+    Init(InitArgs),
 
     /// Get or set configuration values
     Config(ConfigArgs),
@@ -86,6 +87,15 @@ struct AmendArgs {
     /// New ticket priority
     #[arg(short, long)]
     priority: Option<ticket::Priority>,
+}
+
+#[derive(Args)]
+struct InitArgs {
+    /// Author name (user.name)
+    name: String,
+
+    /// Author email (user.email)
+    email: String,
 }
 
 #[derive(Args)]
@@ -173,7 +183,7 @@ fn main() {
 
     let start = Instant::now();
     let result = match cli.command {
-        Commands::Init => handle_init(),
+        Commands::Init(args) => handle_init(args),
         Commands::Config(args) => handle_config(args),
         Commands::Add(args) => handle_add(args),
         Commands::Mv(args) => handle_mv(args),
@@ -199,16 +209,10 @@ fn main() {
     }
 }
 
-const TIX_MD_TEMPLATE: &str = include_str!("../templates/tix.md");
-
-fn handle_init() -> anyhow::Result<()> {
-    let result = ffi::init()?;
-    println!("{result}");
-
-    let tix_md = std::path::Path::new("tix.md");
-    if !tix_md.exists() {
-        std::fs::write(tix_md, TIX_MD_TEMPLATE)?;
-        println!("Created tix.md");
+fn handle_init(args: InitArgs) -> anyhow::Result<()> {
+    match init::init(args.name, args.email)? {
+        init::InitOutcome::Initialized => println!("Initialized tix workspace"),
+        init::InitOutcome::Reinitialized => println!("Reinitialized tix workspace"),
     }
 
     Ok(())

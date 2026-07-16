@@ -36,7 +36,7 @@ pub fn restore() -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn add(message: &str) -> anyhow::Result<()> {
+pub fn add(message: &str) -> Result<(), GitError> {
     run_git(&["add", "-A"])?;
     run_git(&["commit", "-m", message])?;
     Ok(())
