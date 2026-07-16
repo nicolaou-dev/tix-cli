@@ -13,9 +13,6 @@ pub use error::TixError;
 pub mod init;
 pub use init::init;
 
-pub mod project;
-pub use project::switch;
-
 pub mod list;
 pub use list::list;
 
@@ -30,21 +27,6 @@ pub use redo::redo;
 
 pub mod log;
 pub use log::log;
-
-pub mod projects;
-pub use projects::projects;
-
-pub mod remote;
-pub use remote::{remote, remote_add};
-
-pub mod push;
-pub use push::push;
-
-pub mod pull;
-pub use pull::pull;
-
-pub mod clone;
-pub use clone::clone;
 
 pub mod status;
 pub use status::Status;

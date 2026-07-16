@@ -36,9 +36,6 @@ enum Commands {
     /// Get or set configuration values
     Config(ConfigArgs),
 
-    /// Switch to a different project
-    Switch(SwitchArgs),
-
     /// Add a new ticket
     Add(AddArgs),
 
@@ -64,23 +61,8 @@ enum Commands {
     /// Redo the last undone change
     Redo,
 
-    /// Show change history  
+    /// Show change history
     Log(LogArgs),
-
-    /// List all local projects
-    Projects,
-
-    /// Remote repository operations
-    Remote(RemoteArgs),
-
-    /// Push changes to remote repository
-    Push(PushArgs),
-
-    /// Pull changes from remote repository
-    Pull,
-
-    /// Clone a remote repository
-    Clone(CloneArgs),
 }
 
 #[derive(Args)]
@@ -108,16 +90,6 @@ struct ConfigArgs {
 
     /// Configuration value (if setting)
     value: Option<String>,
-}
-
-#[derive(Args)]
-struct SwitchArgs {
-    /// Project name
-    project: String,
-
-    /// Create the project if it doesn't exist
-    #[arg(short, long)]
-    create: bool,
 }
 
 #[derive(Args)]
@@ -191,45 +163,6 @@ struct LogArgs {
     since: Option<String>,
 }
 
-#[derive(Args)]
-struct RemoteArgs {
-    #[command(subcommand)]
-    command: Option<RemoteCommands>,
-
-    /// Show remote URLs (when listing)
-    #[arg(short, long)]
-    verbose: bool,
-}
-
-#[derive(Subcommand)]
-enum RemoteCommands {
-    /// Add a remote repository
-    Add(RemoteAddArgs),
-}
-
-#[derive(Args)]
-struct RemoteAddArgs {
-    /// Remote repository URL
-    url: String,
-}
-
-#[derive(Args)]
-struct CloneArgs {
-    /// Repository URL to clone
-    url: String,
-}
-
-#[derive(Args)]
-struct PushArgs {
-    /// Force push (--force)
-    #[arg(short = 'f', long)]
-    force: bool,
-
-    /// Force push with lease (--force-with-lease)
-    #[arg(long)]
-    force_with_lease: bool,
-}
-
 fn main() {
     let cli = Cli::parse();
 
@@ -237,7 +170,6 @@ fn main() {
     let result = match cli.command {
         Commands::Init => handle_init(),
         Commands::Config(args) => handle_config(args),
-        Commands::Switch(args) => handle_switch(args),
         Commands::Add(args) => handle_add(args),
         Commands::Mv(args) => handle_mv(args),
         Commands::Rm(args) => handle_rm(args),
@@ -247,11 +179,6 @@ fn main() {
         Commands::Undo => handle_undo(),
         Commands::Redo => handle_redo(),
         Commands::Log(args) => handle_log(args),
-        Commands::Projects => handle_projects(),
-        Commands::Remote(args) => handle_remote(args),
-        Commands::Push(args) => handle_push(args),
-        Commands::Pull => handle_pull(),
-        Commands::Clone(args) => handle_clone(args),
     };
     let duration = start.elapsed();
 
@@ -287,12 +214,6 @@ fn handle_config(args: ConfigArgs) -> anyhow::Result<()> {
     } else if let Some(value) = config_get(&args.key)? {
         println!("{value}");
     }
-    Ok(())
-}
-
-fn handle_switch(args: SwitchArgs) -> anyhow::Result<()> {
-    let result = ffi::switch(&args.project, args.create)?;
-    println!("{result}");
     Ok(())
 }
 
@@ -458,67 +379,5 @@ fn handle_log(args: LogArgs) -> anyhow::Result<()> {
         print!("{result}");
     }
 
-    Ok(())
-}
-
-fn handle_projects() -> anyhow::Result<()> {
-    let projects = ffi::projects()?;
-
-    if projects.is_empty() {
-        println!("No projects found.");
-        return Ok(());
-    }
-
-    for (i, project) in projects.iter().enumerate() {
-        if i == 0 {
-            println!("* {}", project);
-        } else {
-            println!("  {}", project);
-        }
-    }
-
-    Ok(())
-}
-
-fn handle_remote(args: RemoteArgs) -> anyhow::Result<()> {
-    match args.command {
-        Some(RemoteCommands::Add(add_args)) => {
-            let result = ffi::remote_add(&add_args.url)?;
-            println!("{result}");
-        }
-        None => {
-            // List remotes
-            let result = ffi::remote(args.verbose)?;
-
-            if result.is_empty() {
-                println!("No remotes configured.");
-            } else {
-                print!("{result}");
-            }
-        }
-    }
-
-    Ok(())
-}
-
-fn handle_push(args: PushArgs) -> anyhow::Result<()> {
-    eprint!("Pushing...");
-    let result = ffi::push(args.force, args.force_with_lease)?;
-    eprintln!();
-    println!("{result}");
-    Ok(())
-}
-
-fn handle_pull() -> anyhow::Result<()> {
-    eprint!("Pulling...");
-    let result = ffi::pull()?;
-    eprintln!();
-    println!("{result}");
-    Ok(())
-}
-
-fn handle_clone(args: CloneArgs) -> anyhow::Result<()> {
-    let result = ffi::clone(&args.url)?;
-    println!("{result}");
     Ok(())
 }
