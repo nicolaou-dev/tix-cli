@@ -5,6 +5,14 @@ use crate::git::{GitError, run_git};
 
 const TIX_MD_TEMPLATE: &str = include_str!("../templates/tix.md");
 
+// Seeded read aliases, stored with a leading `!` so alias dispatch runs them as
+// shell (see alias.rs). They run from the project root, so paths are relative to
+// `.tix/`. `ls` derives status/priority from the marker filenames (`s=w`, `p=z`)
+// via globs and reads the title with `read` — no per-ticket subprocesses.
+const ALIAS_LS: &str = r#"!for d in .tix/*/; do id=${d#.tix/}; id=${id%/}; set -- "$d"s=*; st=${1##*/}; set -- "$d"p=*; pr=${1##*/}; IFS= read -r t < "$d/title.md"; printf '%s | %s | %s | %s\n' "$id" "$st" "$pr" "$t"; done"#;
+const ALIAS_SHOW: &str = r#"!id=$1; d=".tix/$id"; IFS= read -r title < "$d/title.md"; set -- "$d"/s=*; s=${1##*/s=}; set -- "$d"/p=*; p=${1##*/p=}; case $s in b) st=backlog;; t) st=todo;; w) st=doing;; d) st=done;; *) st=$s;; esac; printf 'ID: %s\nTitle: %s\nStatus: %s\nPriority: %s\nBody:\n' "$id" "$title" "$st" "$p"; cat "$d/body.md""#;
+const ALIAS_LOG: &str = "!git -C .tix log";
+
 #[derive(Debug, thiserror::Error)]
 pub enum InitError {
     #[error("file system error: {0}")]
@@ -74,6 +82,12 @@ pub fn init(name: String, email: String) -> Result<InitOutcome, InitError> {
         std::fs::write(tix_md, TIX_MD_TEMPLATE)?;
     }
 
+    if !already_exists {
+        run_git(&["config", "tix.alias.ls", ALIAS_LS])?;
+        run_git(&["config", "tix.alias.show", ALIAS_SHOW])?;
+        run_git(&["config", "tix.alias.log", ALIAS_LOG])?;
+    }
+
     let outcome = if already_exists {
         InitOutcome::Reinitialized
     } else {
@@ -122,6 +136,52 @@ mod tests {
         assert_eq!(
             git::run_git(&["config", "user.email"]).unwrap().trim(),
             "ada@example.com"
+        );
+    }
+
+    #[sealed_test]
+    fn init_seeds_read_aliases() {
+        run_init();
+
+        let ls = git::run_git(&["config", "tix.alias.ls"]).unwrap();
+        assert!(ls.starts_with("!for d in .tix/*/"), "ls: {ls}");
+        assert!(git::run_git(&["config", "tix.alias.show"]).is_ok());
+        assert_eq!(
+            git::run_git(&["config", "tix.alias.log"]).unwrap().trim(),
+            "!git -C .tix log"
+        );
+    }
+
+    #[sealed_test]
+    fn seeded_ls_alias_lists_a_ticket() {
+        run_init();
+
+        // Lay down a ticket by hand: a ULID dir with the four marker/content files.
+        let id = "01KXKHGJZE5P6JCQF8W7AT0CQY";
+        std::fs::create_dir(format!(".tix/{id}")).unwrap();
+        std::fs::write(format!(".tix/{id}/title.md"), "Do the thing").unwrap();
+        std::fs::write(format!(".tix/{id}/body.md"), "").unwrap();
+        std::fs::write(format!(".tix/{id}/s=w"), "").unwrap();
+        std::fs::write(format!(".tix/{id}/p=z"), "").unwrap();
+
+        let body = git::run_git(&["config", "tix.alias.ls"])
+            .unwrap()
+            .trim_end()
+            .strip_prefix('!')
+            .unwrap()
+            .to_string();
+
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&body)
+            .arg("tix")
+            .output()
+            .expect("ls alias should run");
+
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            stdout.trim(),
+            format!("{id} | s=w | p=z | Do the thing")
         );
     }
 

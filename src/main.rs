@@ -5,7 +5,6 @@ use crate::{
     add::add,
     amend::amend,
     config::{config_get, config_set},
-    ffi::{Status, priority::Priority},
     mv::mv,
 };
 
@@ -51,13 +50,6 @@ enum Commands {
     /// Remove one or more tickets
     Rm(RmArgs),
 
-    /// List tickets
-    #[command(name = "ls")]
-    List(ListArgs),
-
-    /// Show detailed information about a ticket
-    Show(ShowArgs),
-
     /// Amend a ticket (modify title, body, priority)
     Amend(AmendArgs),
 
@@ -66,9 +58,6 @@ enum Commands {
 
     /// Redo the last undone change
     Redo,
-
-    /// Show change history
-    Log(LogArgs),
 }
 
 #[derive(Args)]
@@ -142,42 +131,6 @@ struct RmArgs {
     ticket_ids: Vec<String>,
 }
 
-#[derive(Args)]
-struct ListArgs {
-    /// Show detailed information
-    #[arg(short, long)]
-    long: bool,
-
-    /// Filter by status (can be specified multiple times)
-    #[arg(short = 's', long = "status", value_enum)]
-    status: Vec<Status>,
-
-    /// Filter by priority (can be specified multiple times)
-    #[arg(short = 'p', long = "priority", value_enum)]
-    priority: Vec<Priority>,
-}
-
-#[derive(Args)]
-struct ShowArgs {
-    /// Ticket ID
-    ticket_id: String,
-}
-
-#[derive(Args)]
-struct LogArgs {
-    /// Show one line per entry
-    #[arg(short = '1', long)]
-    oneline: bool,
-
-    /// Limit number of entries
-    #[arg(short, long)]
-    limit: Option<i32>,
-
-    /// Show changes since date (e.g., "2 days ago")
-    #[arg(short, long)]
-    since: Option<String>,
-}
-
 fn main() {
     let cli = Cli::parse();
 
@@ -188,12 +141,9 @@ fn main() {
         Commands::Add(args) => handle_add(args),
         Commands::Mv(args) => handle_mv(args),
         Commands::Rm(args) => handle_rm(args),
-        Commands::List(args) => handle_list(args),
-        Commands::Show(args) => handle_show(&args.ticket_id),
         Commands::Amend(args) => handle_amend(args),
         Commands::Undo => handle_undo(),
         Commands::Redo => handle_redo(),
-        Commands::Log(args) => handle_log(args),
         Commands::External(args) => handle_alias(args),
     };
     let duration = start.elapsed();
@@ -257,91 +207,6 @@ fn handle_rm(args: RmArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn handle_list(args: ListArgs) -> anyhow::Result<()> {
-    // Default to todo and doing if no status filter provided
-    let statuses = if args.status.is_empty() {
-        vec![Status::todo, Status::doing]
-    } else {
-        args.status
-    };
-
-    let tickets = ffi::list(args.long, statuses, args.priority)?;
-
-    if tickets.is_empty() {
-        println!("No tickets found.");
-        return Ok(());
-    }
-
-    if args.long {
-        // Find max title length for alignment
-        let max_title_len = tickets.iter().map(|t| t.title.len()).max().unwrap_or(0);
-
-        for ticket in tickets {
-            // Detailed view with aligned columns: ID title [priority] status
-            println!(
-                "{} {:<width$} [{:?}] {:?}",
-                ticket.id,
-                ticket.title,
-                ticket.priority,
-                ticket.status,
-                width = max_title_len
-            );
-        }
-    } else {
-        for ticket in tickets {
-            // Simple view: just ID and title
-            println!("{} {}", ticket.id, ticket.title);
-        }
-    }
-
-    Ok(())
-}
-
-fn handle_show(ticket_id: &str) -> anyhow::Result<()> {
-    // Check if the ticket_id contains a field specifier (e.g., "01K3XXX:title")
-    if let Some(colon_pos) = ticket_id.find(':') {
-        let id = &ticket_id[..colon_pos];
-        let field = &ticket_id[colon_pos + 1..];
-
-        match field {
-            "title" => {
-                let title = ffi::show_title(id)?;
-                println!("{}", title);
-            }
-            "body" => {
-                let body = ffi::show_body(id)?;
-                println!("{}", body);
-            }
-            "status" => {
-                let status = ffi::show_status(id)?;
-                println!("{:?}", status);
-            }
-            "priority" => {
-                let priority = ffi::show_priority(id)?;
-                println!("{:?}", priority);
-            }
-            _ => {
-                eprintln!(
-                    "Unknown field: {}. Valid fields are: title, body, status, priority",
-                    field
-                );
-                std::process::exit(1);
-            }
-        }
-    } else {
-        // No field specifier, show the full ticket
-        let ticket = ffi::show(ticket_id)?;
-        println!("ID: {}", ticket.id);
-        println!("Title: {}", ticket.title);
-        println!("Status: {:?}", ticket.status);
-        println!("Priority: {:?}", ticket.priority);
-        if let Some(body) = ticket.body {
-            println!("Body:\n{body}");
-        }
-    }
-    Ok(())
-}
-
 fn handle_amend(args: AmendArgs) -> anyhow::Result<()> {
     // Interactive amend (open editor) is disabled pending its native port; see
     // the "Port interactive `tix amend` editor (with status)" ticket. Until then
@@ -369,26 +234,6 @@ fn handle_undo() -> anyhow::Result<()> {
 fn handle_redo() -> anyhow::Result<()> {
     let result = ffi::redo()?;
     println!("{result}");
-    Ok(())
-}
-
-fn handle_log(args: LogArgs) -> anyhow::Result<()> {
-    let result = ffi::log(args.oneline, args.limit, args.since.as_deref())?;
-
-    if let Ok(mut pager) = std::process::Command::new("less")
-        .args(["-R", "-F"])
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-    {
-        if let Some(stdin) = pager.stdin.as_mut() {
-            use std::io::Write;
-            let _ = stdin.write_all(result.as_bytes());
-        }
-        let _ = pager.wait();
-    } else {
-        print!("{result}");
-    }
-
     Ok(())
 }
 

@@ -10,26 +10,8 @@ include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 pub mod error;
 pub use error::TixError;
 
-pub mod list;
-pub use list::list;
-
-pub mod show;
-pub use show::{show, show_body, show_priority, show_status, show_title};
-
 pub mod undo;
 pub use undo::undo;
 
 pub mod redo;
 pub use redo::redo;
-
-pub mod log;
-pub use log::log;
-
-pub mod status;
-pub use status::Status;
-
-pub mod priority;
-pub use priority::Priority;
-
-pub mod ticket;
-pub use ticket::Ticket;
