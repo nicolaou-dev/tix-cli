@@ -10,6 +10,7 @@ use crate::{
 };
 
 mod add;
+mod alias;
 mod amend;
 mod config;
 mod editor;
@@ -30,6 +31,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    ///
+    #[command(external_subcommand)]
+    External(Vec<String>),
+
     /// Initialize a new tix workspace
     Init,
 
@@ -179,6 +184,7 @@ fn main() {
         Commands::Undo => handle_undo(),
         Commands::Redo => handle_redo(),
         Commands::Log(args) => handle_log(args),
+        Commands::External(args) => handle_alias(args),
     };
     let duration = start.elapsed();
 
@@ -380,4 +386,8 @@ fn handle_log(args: LogArgs) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+fn handle_alias(args: Vec<String>) -> anyhow::Result<()> {
+    Ok(alias::run_alias(&args)?)
 }
