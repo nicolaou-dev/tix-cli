@@ -4,12 +4,14 @@ use std::time::Instant;
 use crate::{
     add::add,
     amend::amend,
+    config::{config_get, config_set},
     ffi::{Status, priority::Priority},
     mv::mv,
 };
 
 mod add;
 mod amend;
+mod config;
 mod editor;
 mod ffi;
 mod git;
@@ -281,9 +283,8 @@ fn handle_init() -> anyhow::Result<()> {
 
 fn handle_config(args: ConfigArgs) -> anyhow::Result<()> {
     if let Some(value) = args.value {
-        ffi::config_set(&args.key, &value)?;
-    } else {
-        let value = ffi::config_get(&args.key)?;
+        config_set(&args.key, &value)?;
+    } else if let Some(value) = config_get(&args.key)? {
         println!("{value}");
     }
     Ok(())

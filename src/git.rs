@@ -1,18 +1,32 @@
 use std::process::Command;
 
-pub fn run_git(args: &[&str]) -> anyhow::Result<String> {
+#[derive(Debug, thiserror::Error)]
+#[error("git {args} failed (exit {code:?}): {stderr}")]
+pub struct GitError {
+    pub args: String,
+    pub code: Option<i32>,
+    pub stderr: String,
+}
+
+pub fn run_git(args: &[&str]) -> Result<String, GitError> {
     let output = Command::new("git")
         .args(["-C", ".tix"]) // run inside .tix
         .args(args)
-        .output()?; // captures stdout/stderr instead of printing them
+        .output()
+        .map_err(|e| GitError {
+            args: args.join(" "),
+            code: None,
+            stderr: e.to_string(),
+        })?;
 
     if !output.status.success() {
-        anyhow::bail!(
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+        return Err(GitError {
+            args: args.join(" "),
+            code: output.status.code(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        });
     }
+
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
