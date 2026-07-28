@@ -17,8 +17,10 @@ mod ffi;
 mod git;
 mod init;
 mod mv;
-mod restore;
+mod oplog;
 mod rm;
+#[cfg(test)]
+mod test_util;
 mod ticket;
 
 #[derive(Parser)]
@@ -201,8 +203,7 @@ fn handle_mv(args: MvArgs) -> anyhow::Result<()> {
 
 fn handle_rm(args: RmArgs) -> anyhow::Result<()> {
     for ticket_id in &args.ticket_ids {
-        let title = rm::rm(ticket_id)?;
-        println!("Removed ticket {ticket_id}: {title}");
+        rm::rm(ticket_id)?;
     }
     Ok(())
 }

@@ -6,6 +6,8 @@ pub enum ConfigError {
     InvalidKey(String),
     #[error("command failed: {0}")]
     CommandFailed(String),
+    #[error("missing required config: {0}")]
+    Missing(String),
 }
 
 pub fn config_get(key: &str) -> Result<Option<String>, ConfigError> {
@@ -15,6 +17,10 @@ pub fn config_get(key: &str) -> Result<Option<String>, ConfigError> {
         Err(e) if e.code == Some(1) => Err(ConfigError::InvalidKey(key.to_string())),
         Err(e) => Err(ConfigError::CommandFailed(e.to_string())),
     }
+}
+
+pub fn config_require(key: &str) -> Result<String, ConfigError> {
+    config_get(key)?.ok_or_else(|| ConfigError::Missing(key.to_string()))
 }
 
 pub fn config_set(key: &str, value: &str) -> Result<(), ConfigError> {

@@ -29,15 +29,3 @@ pub fn run_git(args: &[&str]) -> Result<String, GitError> {
 
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
-
-pub fn restore() -> anyhow::Result<()> {
-    run_git(&["reset", "--hard"])?; // drop tracked changes back to HEAD
-    run_git(&["clean", "-fd"])?; // -f force, -d remove untracked dirs (your stray ticket dir)
-    Ok(())
-}
-
-pub fn add(message: &str) -> Result<(), GitError> {
-    run_git(&["add", "-A"])?;
-    run_git(&["commit", "-m", message])?;
-    Ok(())
-}

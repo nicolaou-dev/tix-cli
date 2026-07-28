@@ -33,6 +33,30 @@ pub enum Priority {
     Z,
 }
 
+impl Status {
+    /// The bare status code (the `X` in the `s=X` marker), stable for the op-log.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Status::Backlog => "b",
+            Status::Todo => "t",
+            Status::Doing => "w",
+            Status::Done => "d",
+        }
+    }
+}
+
+impl Priority {
+    /// The bare priority code (the `X` in the `p=X` marker), stable for the op-log.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Priority::A => "a",
+            Priority::B => "b",
+            Priority::C => "c",
+            Priority::Z => "z",
+        }
+    }
+}
+
 pub struct Ticket {
     pub id: String,
     pub title: String,

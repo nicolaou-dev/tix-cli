@@ -1,94 +1,84 @@
-// Native `rm` implementation. Unlike the other commands this does not go
-// through the tix FFI library (which has no remove function); it manipulates
-// the `.tix/` git repository directly, matching the library's conventions:
-// cwd-relative `.tix/`, all git via `git -C .tix`, ULID-validated ticket ids,
-// one atomic commit per operation, and a hard reset + clean rollback on error.
-
 use std::path::Path;
-use std::process::Command;
 
 use thiserror::Error;
 
+use crate::oplog::{self, Change, OplogError};
+
 #[derive(Debug, Error)]
 pub enum RmError {
-    #[error("Not a tix repository")]
-    NotARepository,
-    #[error("Invalid ticket ID")]
-    InvalidTicketId,
     #[error("Ticket Not Found")]
     TicketNotFound,
-    #[error("File system error")]
-    FileSystemError,
-    #[error("Command failed")]
-    CommandFailed,
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    OpLog(#[from] OplogError),
 }
 
-/// Remove a ticket and commit the deletion. Returns the removed ticket's title.
-pub fn rm(ticket_id: &str) -> Result<String, RmError> {
-    if !is_valid_ulid(ticket_id) {
-        return Err(RmError::InvalidTicketId);
-    }
+pub fn rm(ticket_id: &str) -> Result<(), RmError> {
+    let path = Path::new(".tix").join(ticket_id);
 
-    if !Path::new(".tix").is_dir() {
-        return Err(RmError::NotARepository);
-    }
-
-    let ticket_path = Path::new(".tix").join(ticket_id);
-    if !ticket_path.is_dir() {
+    if !path.try_exists()? {
         return Err(RmError::TicketNotFound);
     }
 
-    // Read the title before deleting it, for the commit message and output.
-    let title = std::fs::read_to_string(ticket_path.join("title.md"))
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
+    let changes = vec![Change::Delete];
+    oplog::commit(ticket_id, &changes)?;
 
-    // Roll back any partial filesystem/index changes if the operation fails,
-    // mirroring the library's errdefer { resetHard; clean }.
-    let result = remove_and_commit(ticket_id, &ticket_path, &title);
-    if result.is_err() {
-        let _ = git(&["reset", "--hard"]);
-        let _ = git(&["clean", "-fd"]);
-    }
-
-    result.map(|()| title)
-}
-
-fn remove_and_commit(ticket_id: &str, ticket_path: &Path, title: &str) -> Result<(), RmError> {
-    std::fs::remove_dir_all(ticket_path).map_err(|_| RmError::FileSystemError)?;
-
-    git(&["add", "-A", "--", ticket_id])?;
-
-    let message = format!("{ticket_id} Removed: {title}");
-    git(&["commit", "-m", &message])?;
-
-    Ok(())
-}
-
-/// Run `git -C .tix <args>`, mapping failures onto RmError.
-fn git(args: &[&str]) -> Result<(), RmError> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(".tix")
-        .args(args)
-        .output()
-        .map_err(|_| RmError::CommandFailed)?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("not a git repository") {
-            return Err(RmError::NotARepository);
+    // Delete only projection files. Leaving the log.jsonl as a tombstone file
+    for entry in std::fs::read_dir(&path)? {
+        let entry = entry?;
+        if entry.file_name() != "log.jsonl" {
+            std::fs::remove_file(entry.path())?; // projection files only
         }
-        return Err(RmError::CommandFailed);
     }
 
     Ok(())
 }
 
-/// A ULID is 26 characters of Crockford base32 (excludes I, L, O, U).
-fn is_valid_ulid(s: &str) -> bool {
-    const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    s.len() == 26
-        && s.bytes()
-            .all(|b| ALPHABET.contains(&b.to_ascii_uppercase()))
+#[cfg(test)]
+mod tests {
+    use crate::{
+        add::add,
+        rm::{RmError, rm},
+        test_util::{assert_chain, init_workspace, log_ops},
+        ticket::{Priority, Status},
+    };
+    use sealed_test::prelude::*;
+
+    #[sealed_test]
+    fn rm_appends_tombstone_and_keeps_log() {
+        init_workspace();
+        let id = add(
+            "Doomed".to_string(),
+            "bye".to_string(),
+            Status::Todo,
+            Priority::A,
+        )
+        .expect("Failed to add ticket");
+
+        let dir = std::path::Path::new(".tix").join(&id);
+
+        rm(&id).expect("Failed to remove ticket");
+
+        // Projection is gone, but the log survives as a tombstone.
+        assert!(!dir.join("title.md").exists(), "projection should be removed");
+        assert!(dir.join("log.jsonl").exists(), "log should be kept");
+
+        let ops = log_ops(&id);
+        assert_eq!(ops.len(), 6, "5 from add + delete tombstone");
+        assert_eq!(ops[5]["op"], "delete");
+        assert_chain(&ops);
+    }
+
+    #[sealed_test]
+    fn rm_nonexistent_returns_not_found() {
+        init_workspace();
+
+        let err = rm("01ZZZZZZZZZZZZZZZZZZZZZZZZ").unwrap_err();
+        assert!(matches!(err, RmError::TicketNotFound));
+        assert!(
+            !std::path::Path::new(".tix/01ZZZZZZZZZZZZZZZZZZZZZZZZ").exists(),
+            "no phantom dir should be created",
+        );
+    }
 }

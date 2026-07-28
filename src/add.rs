@@ -1,6 +1,5 @@
 use crate::{
-    git,
-    restore::RestoreGuard,
+    oplog::{self, Change, OplogError},
     ticket::{Priority, Status, Ticket, TicketError},
 };
 
@@ -8,8 +7,8 @@ use crate::{
 pub enum AddError {
     #[error(transparent)]
     Ticket(#[from] TicketError),
-    #[error("command failed: {0}")]
-    CommandFailed(String),
+    #[error(transparent)]
+    OpLog(#[from] OplogError),
 }
 
 pub fn add(
@@ -18,13 +17,35 @@ pub fn add(
     status: Status,
     priority: Priority,
 ) -> Result<String, AddError> {
-    let _guard = RestoreGuard;
-
-    let ticket = Ticket::new(title, status, priority, body)?;
+    let ticket = Ticket::new(
+        title.clone(),
+        status.clone(),
+        priority.clone(),
+        body.clone(),
+    )?;
     ticket.write()?;
 
-    git::add(&format!("{} New: {}", ticket.id, ticket.title))
-        .map_err(|e| AddError::CommandFailed(e.to_string()))?;
+    let changes = vec![
+        Change::Create,
+        Change::Set {
+            field: "title".into(),
+            val: title,
+        },
+        Change::Set {
+            field: "body".into(),
+            val: body,
+        },
+        Change::Set {
+            field: "s".into(),
+            val: status.code().to_string(),
+        },
+        Change::Set {
+            field: "p".into(),
+            val: priority.code().to_string(),
+        },
+    ];
+
+    oplog::commit(&ticket.id, &changes)?;
 
     Ok(ticket.id)
 }
@@ -33,15 +54,14 @@ pub fn add(
 mod tests {
     use crate::{
         add::{AddError, add},
-        git,
+        test_util::{assert_chain, init_workspace, log_ops},
         ticket::{self, TicketError},
     };
     use sealed_test::prelude::*;
 
     #[sealed_test]
-    fn add_creates_ticket_and_commits() {
-        std::fs::create_dir(".tix").expect("Failed to create .tix dir");
-        git::run_git(&["init", "-q"]).expect("Failed to initialize git repo");
+    fn add_appends_create_then_field_sets() {
+        init_workspace();
         let id = add(
             "Test Title".to_string(),
             "Test Body".to_string(),
@@ -50,28 +70,32 @@ mod tests {
         )
         .expect("Failed to add ticket");
 
-        let dir = std::path::Path::new(".tix").join(&id);
+        let ops = log_ops(&id);
 
-        assert_eq!(
-            std::fs::read_to_string(dir.join("title.md")).expect("title.md should be readable"),
-            "Test Title"
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.join("body.md")).expect("body.md should be readable"),
-            "Test Body"
-        );
-        assert!(dir.join("s=t").exists(), "s=t should exist");
-        assert!(dir.join("p=a").exists(), "p=a should exist");
+        assert_eq!(ops.len(), 5, "create + 4 field sets");
+        assert_eq!(ops[0]["op"], "create");
+        assert_eq!(ops[0]["ticket"], id.as_str());
+        assert_eq!(ops[0]["actor"], "tester@example.com");
 
-        // Assert the commit subject is exactly "<id> New: <title>"
-        let log = git::run_git(&["log", "-1", "--format=%s"]).expect("git log should run");
-        assert_eq!(log.trim(), format!("{id} New: Test Title"));
+        assert_eq!(ops[1]["op"], "set");
+        assert_eq!(ops[1]["field"], "title");
+        assert_eq!(ops[1]["val"], "Test Title");
+
+        assert_eq!(ops[2]["field"], "body");
+        assert_eq!(ops[2]["val"], "Test Body");
+
+        assert_eq!(ops[3]["field"], "s");
+        assert_eq!(ops[3]["val"], "t");
+
+        assert_eq!(ops[4]["field"], "p");
+        assert_eq!(ops[4]["val"], "a");
+
+        assert_chain(&ops);
     }
 
     #[sealed_test]
     fn add_with_empty_title_fails() {
-        std::fs::create_dir(".tix").expect("Failed to create .tix dir");
-        git::run_git(&["init", "-q"]).expect("Failed to initialize git repo");
+        init_workspace();
         let err = add(
             "".to_string(),
             "Test Body".to_string(),
