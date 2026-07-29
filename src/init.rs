@@ -1,7 +1,6 @@
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
-
-use crate::git::{GitError, run_git};
+use std::path::Path;
 
 const TIX_MD_TEMPLATE: &str = include_str!("../templates/tix.md");
 
@@ -11,14 +10,11 @@ const TIX_MD_TEMPLATE: &str = include_str!("../templates/tix.md");
 // via globs and reads the title with `read` — no per-ticket subprocesses.
 const ALIAS_LS: &str = r#"!for d in .tix/*/; do id=${d#.tix/}; id=${id%/}; set -- "$d"s=*; st=${1##*/}; set -- "$d"p=*; pr=${1##*/}; IFS= read -r t < "$d/title.md"; printf '%s | %s | %s | %s\n' "$id" "$st" "$pr" "$t"; done"#;
 const ALIAS_SHOW: &str = r#"!id=$1; d=".tix/$id"; IFS= read -r title < "$d/title.md"; set -- "$d"/s=*; s=${1##*/s=}; set -- "$d"/p=*; p=${1##*/p=}; case $s in b) st=backlog;; t) st=todo;; w) st=doing;; d) st=done;; *) st=$s;; esac; printf 'ID: %s\nTitle: %s\nStatus: %s\nPriority: %s\nBody:\n' "$id" "$title" "$st" "$p"; cat "$d/body.md""#;
-const ALIAS_LOG: &str = "!git -C .tix log";
 
 #[derive(Debug, thiserror::Error)]
 pub enum InitError {
     #[error("file system error: {0}")]
     Io(#[from] std::io::Error),
-    #[error(transparent)]
-    Git(#[from] GitError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +25,9 @@ pub enum InitOutcome {
 
 /// Removes a freshly-created `.tix` if init fails partway, so a retry starts
 /// clean instead of finding a half-built workspace. Call `defuse` once setup
-/// succeeds. Mirrors the library's `errdefer if (!git_exists) deleteTree(".tix")`.
+/// succeeds. Armed only when this call created `.tix`, so a pre-existing
+/// workspace is never deleted. Mirrors the library's
+/// `errdefer if (!git_exists) deleteTree(".tix")`.
 struct WorkspaceGuard {
     armed: bool,
 }
@@ -60,10 +58,6 @@ pub fn init(name: String, email: String) -> Result<InitOutcome, InitError> {
         armed: !already_exists,
     };
 
-    run_git(&["init"])?;
-    run_git(&["config", "user.name", &name])?;
-    run_git(&["config", "user.email", &email])?;
-
     let tix_ignored = fs::read_to_string(".gitignore")
         .map(|c| c.lines().any(|l| l.trim() == ".tix"))
         .unwrap_or(false);
@@ -82,10 +76,21 @@ pub fn init(name: String, email: String) -> Result<InitOutcome, InitError> {
         std::fs::write(tix_md, TIX_MD_TEMPLATE)?;
     }
 
-    if !already_exists {
-        run_git(&["config", "tix.alias.ls", ALIAS_LS])?;
-        run_git(&["config", "tix.alias.show", ALIAS_SHOW])?;
-        run_git(&["config", "tix.alias.log", ALIAS_LOG])?;
+    let config_dir = Path::new(".tix").join(".config");
+    if !config_dir.try_exists()? {
+        std::fs::create_dir(&config_dir)?;
+
+        let email_path = config_dir.join("user.email");
+        std::fs::write(email_path, &email)?;
+
+        let name_path = config_dir.join("user.name");
+        std::fs::write(name_path, &name)?;
+
+        let ls_path = config_dir.join("alias.ls");
+        std::fs::write(ls_path, ALIAS_LS)?;
+
+        let show_path = config_dir.join("alias.show");
+        std::fs::write(show_path, ALIAS_SHOW)?;
     }
 
     let outcome = if already_exists {
@@ -100,7 +105,8 @@ pub fn init(name: String, email: String) -> Result<InitOutcome, InitError> {
 
 #[cfg(test)]
 mod tests {
-    use crate::git;
+    use std::path::Path;
+
     use crate::init::{InitOutcome, init};
     use sealed_test::prelude::*;
 
@@ -115,10 +121,6 @@ mod tests {
         assert_eq!(outcome, InitOutcome::Initialized);
 
         assert!(
-            std::path::Path::new(".tix/.git").exists(),
-            ".tix/.git should exist"
-        );
-        assert!(
             std::path::Path::new("tix.md").exists(),
             "tix.md should exist"
         );
@@ -128,27 +130,22 @@ mod tests {
             gitignore.lines().any(|l| l.trim() == ".tix"),
             ".gitignore should ignore .tix"
         );
-
-        assert_eq!(
-            git::run_git(&["config", "user.name"]).unwrap().trim(),
-            "Ada Lovelace"
-        );
-        assert_eq!(
-            git::run_git(&["config", "user.email"]).unwrap().trim(),
-            "ada@example.com"
-        );
     }
 
     #[sealed_test]
     fn init_seeds_read_aliases() {
         run_init();
+        let path = Path::new(".tix").join(".config");
 
-        let ls = git::run_git(&["config", "tix.alias.ls"]).unwrap();
+        let ls = std::fs::read_to_string(path.join("alias.ls")).expect("alias.ls should exist");
         assert!(ls.starts_with("!for d in .tix/*/"), "ls: {ls}");
-        assert!(git::run_git(&["config", "tix.alias.show"]).is_ok());
+
+        let show =
+            std::fs::read_to_string(path.join("alias.show")).expect("alias.show should exist");
         assert_eq!(
-            git::run_git(&["config", "tix.alias.log"]).unwrap().trim(),
-            "!git -C .tix log"
+            show,
+            super::ALIAS_SHOW,
+            "show alias should be seeded verbatim"
         );
     }
 
@@ -164,8 +161,9 @@ mod tests {
         std::fs::write(format!(".tix/{id}/s=w"), "").unwrap();
         std::fs::write(format!(".tix/{id}/p=z"), "").unwrap();
 
-        let body = git::run_git(&["config", "tix.alias.ls"])
-            .unwrap()
+        let path = Path::new(".tix").join(".config");
+        let ls = std::fs::read_to_string(path.join("alias.ls"))
+            .expect("alias.ls should exist")
             .trim_end()
             .strip_prefix('!')
             .unwrap()
@@ -173,16 +171,13 @@ mod tests {
 
         let out = std::process::Command::new("sh")
             .arg("-c")
-            .arg(&body)
+            .arg(&ls)
             .arg("tix")
             .output()
             .expect("ls alias should run");
 
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(
-            stdout.trim(),
-            format!("{id} | s=w | p=z | Do the thing")
-        );
+        assert_eq!(stdout.trim(), format!("{id} | s=w | p=z | Do the thing"));
     }
 
     #[sealed_test]

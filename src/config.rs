@@ -1,83 +1,58 @@
-use crate::git::run_git;
+use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("invalid config key: {0}")]
-    InvalidKey(String),
-    #[error("command failed: {0}")]
-    CommandFailed(String),
-    #[error("missing required config: {0}")]
-    Missing(String),
+    #[error("config key not found: {0}")]
+    NotFound(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
 }
 
-pub fn config_get(key: &str) -> Result<Option<String>, ConfigError> {
-    match run_git(&["config", key]) {
-        Ok(value) => Ok(Some(value.trim_end().to_string())),
-        Err(e) if e.code == Some(1) && e.stderr.is_empty() => Ok(None),
-        Err(e) if e.code == Some(1) => Err(ConfigError::InvalidKey(key.to_string())),
-        Err(e) => Err(ConfigError::CommandFailed(e.to_string())),
+pub fn config_get(key: &str) -> Result<String, ConfigError> {
+    let path = Path::new(".tix").join(".config").join(key);
+
+    match std::fs::read_to_string(path) {
+        Ok(value) => Ok(value),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(ConfigError::NotFound(key.to_string()))
+        }
+        Err(e) => Err(e.into()),
     }
-}
-
-pub fn config_require(key: &str) -> Result<String, ConfigError> {
-    config_get(key)?.ok_or_else(|| ConfigError::Missing(key.to_string()))
 }
 
 pub fn config_set(key: &str, value: &str) -> Result<(), ConfigError> {
-    match run_git(&["config", key, value]) {
-        Ok(_) => Ok(()),
-        Err(e) if matches!(e.code, Some(1) | Some(2)) => {
-            Err(ConfigError::InvalidKey(key.to_string()))
-        }
-        Err(e) => Err(ConfigError::CommandFailed(e.to_string())),
-    }
+    let path = Path::new(".tix").join(".config").join(key);
+    std::fs::write(path, value)?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use sealed_test::prelude::*;
 
-    use crate::{
-        config::{ConfigError, config_get, config_set},
-        git::run_git,
-    };
+    use crate::config::{ConfigError, config_get, config_set};
 
-    fn init_repo() {
-        std::fs::create_dir(".tix").expect("Failed to create .tix dir");
-        run_git(&["init", "-q"]).expect("Failed to initialize git repo");
+    fn config_dir() {
+        std::fs::create_dir_all(Path::new(".tix").join(".config")).expect("create .tix/.config");
     }
 
     #[sealed_test]
     fn set_and_get() {
-        init_repo();
+        config_dir();
 
         config_set("user.name", "Test User").expect("Failed to set user.name");
 
         let user_get = config_get("user.name").expect("Failed to get user.name");
-        assert_eq!(user_get, Some("Test User".to_string()));
+        assert_eq!(user_get, "Test User");
     }
 
     #[sealed_test]
-    fn get_not_found_returns_none() {
-        init_repo();
+    fn get_not_found_errors() {
+        config_dir();
 
-        let not_found = config_get("not.found").expect("Failed to get not.found");
-        assert_eq!(not_found, None);
-    }
-
-    #[sealed_test]
-    fn get_invalid_key_errors() {
-        init_repo();
-
-        let invalid = config_get("invalid@key");
-        assert!(matches!(invalid, Err(ConfigError::InvalidKey(_))));
-    }
-
-    #[sealed_test]
-    fn set_invalid_key_errors() {
-        init_repo();
-
-        let invalid = config_set("invalid@key", "value");
-        assert!(matches!(invalid, Err(ConfigError::InvalidKey(_))));
+        let err = config_get("not.found").unwrap_err();
+        assert!(matches!(err, ConfigError::NotFound(key) if key == "not.found"));
     }
 }

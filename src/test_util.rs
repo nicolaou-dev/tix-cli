@@ -1,14 +1,14 @@
 //! Shared helpers for the command tests. Test-only.
 
-use crate::git;
+use std::path::Path;
 
-/// Create a fresh `.tix` workspace with a git-backed config so `oplog::commit`
-/// can resolve `user.email` deterministically (config is still served via git).
+/// Create a fresh `.tix` workspace with a file-based config so `oplog::commit`
+/// can resolve `user.email` deterministically.
 pub fn init_workspace() {
-    std::fs::create_dir(".tix").expect("create .tix");
-    git::run_git(&["init", "-q"]).expect("git init");
-    git::run_git(&["config", "user.email", "tester@example.com"]).expect("set user.email");
-    git::run_git(&["config", "user.name", "Tester"]).expect("set user.name");
+    let config = Path::new(".tix").join(".config");
+    std::fs::create_dir_all(&config).expect("create .tix/.config");
+    std::fs::write(config.join("user.email"), "tester@example.com").expect("set user.email");
+    std::fs::write(config.join("user.name"), "Tester").expect("set user.name");
 }
 
 /// Parse a record's `log.jsonl` into one JSON value per op, in file order.

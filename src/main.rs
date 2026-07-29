@@ -4,7 +4,7 @@ use std::time::Instant;
 use crate::{
     add::add,
     amend::amend,
-    config::{config_get, config_set},
+    config::{ConfigError, config_get, config_set},
     mv::mv,
 };
 
@@ -14,7 +14,6 @@ mod amend;
 mod config;
 mod editor;
 mod ffi;
-mod git;
 mod init;
 mod mv;
 mod oplog;
@@ -173,8 +172,13 @@ fn handle_init(args: InitArgs) -> anyhow::Result<()> {
 fn handle_config(args: ConfigArgs) -> anyhow::Result<()> {
     if let Some(value) = args.value {
         config_set(&args.key, &value)?;
-    } else if let Some(value) = config_get(&args.key)? {
-        println!("{value}");
+    } else {
+        match config_get(&args.key) {
+            Ok(value) => println!("{value}"),
+            // An unset key prints nothing, mirroring the previous `None` case.
+            Err(ConfigError::NotFound(_)) => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     Ok(())
 }

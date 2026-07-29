@@ -7,7 +7,7 @@ use std::{
 use rev_lines::RevLines;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{ConfigError, config_require};
+use crate::config::{ConfigError, config_get};
 
 pub enum Change {
     Create,
@@ -89,7 +89,7 @@ pub fn commit(ticket: &str, changes: &[Change]) -> Result<(), OplogError> {
         Some(tip) => vec![serde_json::from_str::<Tip>(&tip)?.id],
         None => vec![],
     };
-    let user_email = config_require("user.email")?;
+    let user_email = config_get("user.email")?;
     let actor = Actor(user_email);
 
     let mut lines = String::new();

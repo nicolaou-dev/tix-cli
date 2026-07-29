@@ -1,16 +1,14 @@
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
-use crate::git::{GitError, run_git};
+use crate::config::{self, ConfigError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AliasError {
-    #[error("no such alias: {0}")]
-    NotFound(String),
     #[error("alias {0} is not a shell alias")]
     NotShell(String),
     #[error(transparent)]
-    Git(#[from] GitError),
+    Config(#[from] ConfigError),
     #[error("failed to run alias: {0}")]
     Exec(#[from] std::io::Error),
 }
@@ -20,17 +18,9 @@ pub enum AliasError {
 /// `exec`s (replacing this process), which a unit test can't call directly.
 fn build_alias_command(args: &[String]) -> Result<Command, AliasError> {
     let name = &args[0];
-    let key = format!("tix.alias.{name}");
 
-    let value = match run_git(&["config", &key]) {
-        Ok(value) => value,
-        // git config exits 1 with empty stderr when the key is simply absent.
-        Err(e) if e.code == Some(1) && e.stderr.is_empty() => {
-            return Err(AliasError::NotFound(name.clone()));
-        }
-        // A malformed .tix config (exit 128) or any other failure is real.
-        Err(e) => return Err(AliasError::Git(e)),
-    };
+    // A missing key surfaces as `ConfigError::NotFound`, propagated as-is.
+    let value = config::config_get(&format!("alias.{name}"))?;
 
     let body = value
         .trim_end()
@@ -54,27 +44,29 @@ pub fn run_alias(args: &[String]) -> Result<(), AliasError> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use sealed_test::prelude::*;
 
     use crate::{
         alias::{AliasError, build_alias_command, run_alias},
-        git::run_git,
+        config::{ConfigError, config_set},
     };
 
-    fn init_repo() {
-        std::fs::create_dir(".tix").expect("Failed to create .tix dir");
-        run_git(&["init", "-q"]).expect("Failed to initialize git repo");
+    /// Seeds an alias as a plain file under `.tix/.config/`, matching how `init`
+    /// and `config_set` store them (no git).
+    fn seed_alias(name: &str, value: &str) {
+        std::fs::create_dir_all(Path::new(".tix").join(".config")).expect("create .tix/.config");
+        config_set(&format!("alias.{name}"), value).expect("Failed to seed alias");
     }
 
     #[sealed_test]
     fn runs_shell_body_and_passes_args() {
-        init_repo();
         // Writes $1 to a file so we can assert the user's first arg lands in $1
         // (i.e. the throwaway $0 filler shifted args correctly). We build the
         // command and run it as a child; run_alias itself exec()s and would
         // replace the test process.
-        run_git(&["config", "tix.alias.greet", r#"!echo "$1" > out.txt"#])
-            .expect("Failed to set alias");
+        seed_alias("greet", r#"!echo "$1" > out.txt"#);
 
         let status = build_alias_command(&["greet".to_string(), "there".to_string()])
             .expect("alias should resolve")
@@ -88,9 +80,8 @@ mod tests {
 
     #[sealed_test]
     fn alias_exit_code_propagates() {
-        init_repo();
         // The shell's exit code is what exec() hands back to the OS as tix's.
-        run_git(&["config", "tix.alias.boom", "!exit 3"]).expect("Failed to set alias");
+        seed_alias("boom", "!exit 3");
 
         let status = build_alias_command(&["boom".to_string()])
             .expect("alias should resolve")
@@ -101,17 +92,18 @@ mod tests {
 
     #[sealed_test]
     fn missing_alias_is_not_found() {
-        init_repo();
-
+        // Nothing seeded: the alias file doesn't exist, so config_get reports it.
         let err = run_alias(&["bogus".to_string()]).unwrap_err();
 
-        assert!(matches!(err, AliasError::NotFound(name) if name == "bogus"));
+        assert!(matches!(
+            err,
+            AliasError::Config(ConfigError::NotFound(key)) if key == "alias.bogus"
+        ));
     }
 
     #[sealed_test]
     fn non_shell_alias_is_not_shell() {
-        init_repo();
-        run_git(&["config", "tix.alias.new", "add -s todo"]).expect("Failed to set alias");
+        seed_alias("new", "add -s todo");
 
         let err = run_alias(&["new".to_string()]).unwrap_err();
 
